@@ -91,10 +91,11 @@ var PWR=[
   mv:['open palm: metal shards orbit your hand','pinch: the shards pull to your fingertips','fist, then fling open: a shard volley']},
  {id:'avatar',nm:'AVATAR STATE',pc:'#eaf6ff',sfx:'avatar_loop',
   icon:'<svg viewBox="0 0 24 24" fill="none" stroke="#eaf6ff" stroke-width="1.6"><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="9" stroke-dasharray="3 4"/><circle cx="12" cy="3" r="1.5" fill="#55b7ff" stroke="none"/><circle cx="21" cy="12" r="1.5" fill="#ff6a2a" stroke="none"/><circle cx="12" cy="21" r="1.5" fill="#b6f09c" stroke="none"/><circle cx="3" cy="12" r="1.5" fill="#c98a4b" stroke="none"/></svg>',
-  mv:['all elements answer you at once: water, earth, fire, air, lightning and metal','both hands apart: the elements arc between your hands','fist, then fling open: every element fires together']}
+  mv:['your eyes and tattoos glow while all elements answer at once','fists together: arrows of light appear on your forehead and the backs of your hands','both hands apart: the elements arc between your hands','fist, then fling open: every element fires together']}
 ];
 
 var sel=null,cam=null,landmarker=null,lastVT=-1,hands=[],lastTs=0,noHandT=0,noteShown=false;
+var face=null,faceLm=null;
 var rec=null,recChunks=[],recT0=0,muted=false,state='select';
 var vid=null,cv=null,ctx=null;
 var fx={ax:0,ay:0,pax:0,pay:0,vx:0,vy:0,drive:0,tgt:0,size:40,sep:0,t:0,parts:[],pr:[],rings:[],cryst:[],spark:null,shake:0,flash:0,mode:'',rainT:0,beam:null};
@@ -164,6 +165,26 @@ async function initHands(){
  catch(e){ opts.baseOptions.delegate='CPU'; landmarker=await mp.HandLandmarker.createFromOptions(files,opts); }
 }
 
+var faceReady=false;
+async function initFace(){
+ if(faceReady)return;
+ var mp=await importer('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14');
+ var files=await mp.FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
+ var buf=null;
+ for(var att=0;att<3&&!buf;att++){
+  if(att)await new Promise(function(res){setTimeout(res,1200);});
+  try{
+   var r=await fetch('https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task');
+   if(!r.ok)throw new Error('HTTP '+r.status);
+   buf=new Uint8Array(await r.arrayBuffer());
+  }catch(e){}
+ }
+ if(!buf)return;
+ var opts={baseOptions:{modelAssetBuffer:buf,delegate:'GPU'},runningMode:'VIDEO'};
+ try{ faceLm=await mp.FaceLandmarker.createFromOptions(files,opts); faceReady=true; }
+ catch(e){ try{ opts.baseOptions.delegate='CPU'; faceLm=await mp.FaceLandmarker.createFromOptions(files,opts); faceReady=true; }catch(e2){} }
+}
+
 async function startLive(){
  if(!sel)return;
  var st=$('#status');
@@ -190,6 +211,10 @@ async function startLive(){
  }catch(e){
   startFail(e,'the hand tracker failed to load. check your connection, it downloads once');
   return;
+ }
+ if(sel.id==='avatar'){
+  st.textContent='loading face tracking for the glow... one-time download';
+  try{ await initFace(); }catch(e){}
  }
  enterLive();
 }
@@ -275,6 +300,16 @@ function readHands(res){
   out.push({palm:palm,size:size,open:open,pinch:pinch,mid:{x:(p4.x+p8.x)/2,y:(p4.y+p8.y)/2},aim:{x:aim.x/al,y:aim.y/al},vx:0,vy:0,spd:0});
  }
  return out;
+}
+
+function readFace(lm){
+ var P=function(j){return mapPt(lm[j]);};
+ var eL={x:(P(33).x+P(133).x)/2,y:(P(33).y+P(133).y)/2};
+ var eR={x:(P(362).x+P(263).x)/2,y:(P(362).y+P(263).y)/2};
+ var brow={x:(eL.x+eR.x)/2,y:(eL.y+eR.y)/2};
+ var f10=P(10);
+ var fh={x:f10.x*0.5+brow.x*0.5,y:f10.y*0.5+brow.y*0.5};
+ return {eL:eL,eR:eR,fh:fh,eyeDist:dist(eL,eR)};
 }
 
 function matchVel(dt){
@@ -385,6 +420,33 @@ function drawBolt(pts,w,col,glow){
   ctx.stroke();
  }
  ctx.globalAlpha=1;
+}
+
+function drawArrow(x,y,len,mode,aim,a){
+ var ux,uy;
+ if(mode==='down'){ ux=0; uy=1; } else { ux=aim?aim.x:0; uy=aim?aim.y:-1; }
+ var tx=x-ux*len*0.55, ty=y-uy*len*0.55;
+ var hx=x+ux*len*0.22, hy=y+uy*len*0.22;
+ var px=-uy, py=ux, hw=len*0.30, sw=Math.max(2,len*0.09);
+ ctx.save();
+ ctx.globalAlpha=Math.min(1,a);
+ drawG(x,y,len*1.15,'rgba(160,225,255,0.5)',a*0.85);
+ ctx.strokeStyle='rgba(238,250,255,0.95)'; ctx.lineCap='round'; ctx.lineJoin='round';
+ ctx.lineWidth=sw;
+ ctx.beginPath(); ctx.moveTo(tx,ty); ctx.lineTo(hx,hy); ctx.stroke();
+ ctx.fillStyle='rgba(238,250,255,0.95)';
+ ctx.beginPath();
+ ctx.moveTo(x+ux*len*0.5,y+uy*len*0.5);
+ ctx.lineTo(hx+px*hw,hy+py*hw);
+ ctx.lineTo(hx-px*hw,hy-py*hw);
+ ctx.closePath(); ctx.fill();
+ ctx.lineWidth=Math.max(2,sw*0.6);
+ ctx.beginPath();
+ ctx.moveTo(tx,ty); ctx.lineTo(tx-ux*sw*0.4+px*sw*0.7,ty-uy*sw*0.4+py*sw*0.7);
+ ctx.moveTo(tx,ty); ctx.lineTo(tx-ux*sw*0.4-px*sw*0.7,ty-uy*sw*0.4-py*sw*0.7);
+ ctx.stroke();
+ ctx.globalAlpha=1;
+ ctx.restore();
 }
 
 var PWRFN={};
@@ -892,6 +954,19 @@ PWRFN.avatar=function(dt,h0,h1,th){
  g.addColorStop(0,'rgba(0,0,0,0)');
  g.addColorStop(1,'rgba(110,195,255,'+(0.10+0.10*br).toFixed(3)+')');
  ctx.fillStyle=g; ctx.fillRect(0,0,cv.width,cv.height);
+ if(face){
+  var pulse=0.75+0.25*Math.sin(fx.t*2.6);
+  drawG(face.eL.x,face.eL.y,face.eyeDist*0.6,'rgba(185,235,255,0.9)',pulse);
+  drawG(face.eR.x,face.eR.y,face.eyeDist*0.6,'rgba(185,235,255,0.9)',pulse);
+  drawG(face.eL.x,face.eL.y,face.eyeDist*0.22,'rgba(255,255,255,1)',1);
+  drawG(face.eR.x,face.eR.y,face.eyeDist*0.22,'rgba(255,255,255,1)',1);
+  drawArrow(face.fh.x,face.fh.y,face.eyeDist*1.9,'down',null,pulse);
+ }
+ var fists=h0&&h1&&h0.open<0.5&&h1.open<0.5&&dist(h0.palm,h1.palm)<(h0.size+h1.size)*1.2;
+ if(fists){
+  drawArrow(h0.palm.x,h0.palm.y,h0.size*1.7,'hand',{x:h0.aim.x,y:h0.aim.y},0.95);
+  drawArrow(h1.palm.x,h1.palm.y,h1.size*1.7,'hand',{x:h1.aim.x,y:h1.aim.y},0.95);
+ }
  if(!fx.avInit){
   fx.avInit=true;
   var pal=['rgba(85,183,255,0.95)','rgba(201,138,75,0.95)','rgba(255,106,42,0.95)','rgba(182,240,156,0.95)','rgba(159,232,255,0.95)','rgba(195,205,214,0.95)'];
@@ -968,6 +1043,8 @@ function tick(ts){
  var res=null;
  try{ res=landmarker.detectForVideo(vid,ts); }catch(e){}
  hands=readHands(res);
+ face=null;
+ if(faceLm){ try{ var fres=faceLm.detectForVideo(vid,ts); if(fres&&fres.faceLandmarks&&fres.faceLandmarks.length)face=readFace(fres.faceLandmarks[0]); }catch(e){} }
  if(hands.length===0){ noHandT+=dt; }else{ noHandT=0; noteShown=false; $('#note').style.opacity=0; }
  if(noHandT>4&&!noteShown){ noteShown=true; showNote('no hands? hold your hand up in frame, fingers spread'); }
  matchVel(dt);
